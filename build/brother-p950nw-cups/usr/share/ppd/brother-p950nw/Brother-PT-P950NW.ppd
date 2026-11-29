@@ -1,0 +1,168 @@
+*PPD-Adobe: "4.3"
+*%
+*% Brother PT-P950NW - open source CUPS driver (brother-p950nw filter)
+*% SPDX-License-Identifier: GPL-2.0-or-later
+*%
+*% The loaded tape is chosen with the Tape option (set it as the queue
+*% default with: lpadmin -p QUEUE -o Tape=TZe24).  The page size of the
+*% document decides the label length, so PageSize below is informational
+*% for applications' print dialogs.
+*%
+*FormatVersion: "4.3"
+*FileVersion: "1.1.0"
+*LanguageVersion: English
+*LanguageEncoding: ISOLatin1
+*PCFileName: "BRP950NW.PPD"
+*Manufacturer: "Brother"
+*Product: "(PT-P950NW)"
+*ModelName: "Brother PT-P950NW"
+*ShortNickName: "Brother PT-P950NW (open)"
+*NickName: "Brother PT-P950NW, brother-p950nw 1.1.0"
+*1284DeviceID: "MFG:Brother;CMD:PT-CBP;MDL:PT-P950NW;CLS:PRINTER;"
+*PSVersion: "(3010.000) 0"
+*LanguageLevel: "3"
+*ColorDevice: False
+*DefaultColorSpace: Gray
+*FileSystem: False
+*Throughput: "1"
+*LandscapeOrientation: Plus90
+*TTRasterizer: Type42
+*cupsVersion: 2.4
+*cupsModelNumber: 950
+*cupsManualCopies: True
+*cupsFilter2: "application/pdf application/vnd.cups-raw 0 brother-p950nw"
+*cupsFilter2: "application/vnd.cups-pdf application/vnd.cups-raw 0 brother-p950nw"
+
+*OpenUI *Tape/Loaded Tape: PickOne
+*OrderDependency: 10 AnySetup *Tape
+*DefaultTape: TZe12
+*Tape TZe3_5/TZe 3.5mm: ""
+*Tape TZe6/TZe 6mm: ""
+*Tape TZe9/TZe 9mm: ""
+*Tape TZe12/TZe 12mm: ""
+*Tape TZe18/TZe 18mm: ""
+*Tape TZe24/TZe 24mm: ""
+*Tape TZe36/TZe 36mm: ""
+*Tape HSe6/HSe 5.8mm Heat-Shrink Tube: ""
+*Tape HSe9/HSe 8.8mm Heat-Shrink Tube: ""
+*Tape HSe12/HSe 11.7mm Heat-Shrink Tube: ""
+*Tape HSe18/HSe 17.7mm Heat-Shrink Tube: ""
+*Tape HSe24/HSe 23.6mm Heat-Shrink Tube: ""
+*CloseUI: *Tape
+
+*OpenUI *BrLength/Label Length: PickOne
+*OrderDependency: 15 AnySetup *BrLength
+*DefaultBrLength: Fit
+*BrLength Fit/Fit to content (auto length): ""
+*BrLength Page/As designed (page length): ""
+*CloseUI: *BrLength
+
+*OpenUI *BrEndMargin/Extra margin at each end (auto length): PickOne
+*OrderDependency: 16 AnySetup *BrEndMargin
+*DefaultBrEndMargin: 2mm
+*BrEndMargin 0mm/None (printer adds 1 mm): ""
+*BrEndMargin 2mm/2 mm: ""
+*BrEndMargin 5mm/5 mm: ""
+*BrEndMargin 10mm/10 mm: ""
+*CloseUI: *BrEndMargin
+
+*OpenUI *BrCut/Cut After Each Label: Boolean
+*OrderDependency: 20 AnySetup *BrCut
+*DefaultBrCut: True
+*BrCut True/Yes: ""
+*BrCut False/No: ""
+*CloseUI: *BrCut
+
+*OpenUI *BrHalfCut/Half Cut (easy peel): Boolean
+*OrderDependency: 25 AnySetup *BrHalfCut
+*DefaultBrHalfCut: True
+*BrHalfCut True/Yes: ""
+*BrHalfCut False/No: ""
+*CloseUI: *BrHalfCut
+
+*OpenUI *BrDither/Dither Images: Boolean
+*OrderDependency: 30 AnySetup *BrDither
+*DefaultBrDither: False
+*BrDither True/Yes (photos): ""
+*BrDither False/No (text and barcodes): ""
+*CloseUI: *BrDither
+
+*HWMargins: 0 2.8 0 2.8
+*MaxMediaWidth: "103"
+*MaxMediaHeight: "2835"
+
+*OpenUI *PageSize/Media Size: PickOne
+*OrderDependency: 40 AnySetup *PageSize
+*DefaultPageSize: TZe12_100mm
+*PageSize TZe3_5_100mm/TZe 3.5mm x 100mm: "<</PageSize[9.92 283.46]/ImagingBBox null>>setpagedevice"
+*PageSize TZe6_100mm/TZe 6mm x 100mm: "<</PageSize[17.01 283.46]/ImagingBBox null>>setpagedevice"
+*PageSize TZe9_100mm/TZe 9mm x 100mm: "<</PageSize[25.51 283.46]/ImagingBBox null>>setpagedevice"
+*PageSize TZe12_100mm/TZe 12mm x 100mm: "<</PageSize[34.02 283.46]/ImagingBBox null>>setpagedevice"
+*PageSize TZe18_100mm/TZe 18mm x 100mm: "<</PageSize[51.02 283.46]/ImagingBBox null>>setpagedevice"
+*PageSize TZe24_100mm/TZe 24mm x 100mm: "<</PageSize[68.03 283.46]/ImagingBBox null>>setpagedevice"
+*PageSize TZe36_100mm/TZe 36mm x 100mm: "<</PageSize[102.05 283.46]/ImagingBBox null>>setpagedevice"
+*PageSize HSe6_100mm/HSe 5.8mm Heat-Shrink Tube x 100mm: "<</PageSize[16.44 283.46]/ImagingBBox null>>setpagedevice"
+*PageSize HSe9_100mm/HSe 8.8mm Heat-Shrink Tube x 100mm: "<</PageSize[24.94 283.46]/ImagingBBox null>>setpagedevice"
+*PageSize HSe12_100mm/HSe 11.7mm Heat-Shrink Tube x 100mm: "<</PageSize[33.17 283.46]/ImagingBBox null>>setpagedevice"
+*PageSize HSe18_100mm/HSe 17.7mm Heat-Shrink Tube x 100mm: "<</PageSize[50.17 283.46]/ImagingBBox null>>setpagedevice"
+*PageSize HSe24_100mm/HSe 23.6mm Heat-Shrink Tube x 100mm: "<</PageSize[66.9 283.46]/ImagingBBox null>>setpagedevice"
+*CloseUI: *PageSize
+
+*OpenUI *PageRegion: PickOne
+*OrderDependency: 40 AnySetup *PageRegion
+*DefaultPageRegion: TZe12_100mm
+*PageRegion TZe3_5_100mm/TZe 3.5mm x 100mm: "<</PageSize[9.92 283.46]/ImagingBBox null>>setpagedevice"
+*PageRegion TZe6_100mm/TZe 6mm x 100mm: "<</PageSize[17.01 283.46]/ImagingBBox null>>setpagedevice"
+*PageRegion TZe9_100mm/TZe 9mm x 100mm: "<</PageSize[25.51 283.46]/ImagingBBox null>>setpagedevice"
+*PageRegion TZe12_100mm/TZe 12mm x 100mm: "<</PageSize[34.02 283.46]/ImagingBBox null>>setpagedevice"
+*PageRegion TZe18_100mm/TZe 18mm x 100mm: "<</PageSize[51.02 283.46]/ImagingBBox null>>setpagedevice"
+*PageRegion TZe24_100mm/TZe 24mm x 100mm: "<</PageSize[68.03 283.46]/ImagingBBox null>>setpagedevice"
+*PageRegion TZe36_100mm/TZe 36mm x 100mm: "<</PageSize[102.05 283.46]/ImagingBBox null>>setpagedevice"
+*PageRegion HSe6_100mm/HSe 5.8mm Heat-Shrink Tube x 100mm: "<</PageSize[16.44 283.46]/ImagingBBox null>>setpagedevice"
+*PageRegion HSe9_100mm/HSe 8.8mm Heat-Shrink Tube x 100mm: "<</PageSize[24.94 283.46]/ImagingBBox null>>setpagedevice"
+*PageRegion HSe12_100mm/HSe 11.7mm Heat-Shrink Tube x 100mm: "<</PageSize[33.17 283.46]/ImagingBBox null>>setpagedevice"
+*PageRegion HSe18_100mm/HSe 17.7mm Heat-Shrink Tube x 100mm: "<</PageSize[50.17 283.46]/ImagingBBox null>>setpagedevice"
+*PageRegion HSe24_100mm/HSe 23.6mm Heat-Shrink Tube x 100mm: "<</PageSize[66.9 283.46]/ImagingBBox null>>setpagedevice"
+*CloseUI: *PageRegion
+
+*DefaultImageableArea: TZe12_100mm
+*ImageableArea TZe3_5_100mm: "0.16 2.8 9.76 280.66"
+*ImageableArea TZe6_100mm: "2.1 2.8 14.91 280.66"
+*ImageableArea TZe9_100mm: "2.16 2.8 23.35 280.66"
+*ImageableArea TZe12_100mm: "2.01 2.8 32.01 280.66"
+*ImageableArea TZe18_100mm: "2.11 2.8 48.91 280.66"
+*ImageableArea TZe24_100mm: "2.02 2.8 66.01 280.66"
+*ImageableArea TZe36_100mm: "5.62 2.8 96.43 280.66"
+*ImageableArea HSe6_100mm: "2.62 2.8 13.82 280.66"
+*ImageableArea HSe9_100mm: "2.87 2.8 22.07 280.66"
+*ImageableArea HSe12_100mm: "3.38 2.8 29.79 280.66"
+*ImageableArea HSe18_100mm: "3.89 2.8 46.28 280.66"
+*ImageableArea HSe24_100mm: "7.85 2.8 59.05 280.66"
+
+*DefaultPaperDimension: TZe12_100mm
+*PaperDimension TZe3_5_100mm: "9.92 283.46"
+*PaperDimension TZe6_100mm: "17.01 283.46"
+*PaperDimension TZe9_100mm: "25.51 283.46"
+*PaperDimension TZe12_100mm: "34.02 283.46"
+*PaperDimension TZe18_100mm: "51.02 283.46"
+*PaperDimension TZe24_100mm: "68.03 283.46"
+*PaperDimension TZe36_100mm: "102.05 283.46"
+*PaperDimension HSe6_100mm: "16.44 283.46"
+*PaperDimension HSe9_100mm: "24.94 283.46"
+*PaperDimension HSe12_100mm: "33.17 283.46"
+*PaperDimension HSe18_100mm: "50.17 283.46"
+*PaperDimension HSe24_100mm: "66.9 283.46"
+
+*VariablePaperSize: True
+*CustomPageSize True: "pop pop pop <</PageSize[5 -2 roll]/ImagingBBox null>>setpagedevice"
+*ParamCustomPageSize Width: 1 points 9 103
+*ParamCustomPageSize Height: 2 points 9 2835
+*ParamCustomPageSize WidthOffset: 3 points 0 0
+*ParamCustomPageSize HeightOffset: 4 points 0 0
+*ParamCustomPageSize Orientation: 5 int 0 0
+
+*DefaultFont: Courier
+*Font Courier: Standard "(002.004S)" Standard ROM
+*Font Helvetica: Standard "(001.006S)" Standard ROM
+*Font Times-Roman: Standard "(001.007S)" Standard ROM
+*% End of Brother-PT-P950NW.ppd

@@ -1,0 +1,377 @@
+#!/usr/bin/python3
+"""
+CUPS filter for the Brother PT-P950NW label printer (TZe tape, HSe tube).
+
+Converts PDF (as produced by glabels-3-batch, or by CUPS' own pdftopdf)
+into the P-touch raster command language and writes it to stdout, where
+the CUPS socket/usb backend delivers it to the printer.
+
+  argv: job-id user title copies options [file]
+
+Only depends on Debian packages: python3, python3-pil, poppler-utils.
+
+The job layout matches what Brother's own PT-P950NW driver sends (captured
+from P-touch Editor on macOS, see tests/data/): 200-byte invalidate,
+ESC @, ESC i a 1, then per label ESC i z, ESC i M, ESC i A, ESC i K,
+ESC i d, M 2 and PackBits-compressed raster rows (G n1 n2 ..., or Z for a
+blank row), ending in FF (more labels follow) or SUB (last label).  Every
+label after the first starts with ESC i a 1 again.  Tests re-encode the
+captured one- and two-label jobs and check they are byte-identical.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+"""
+
+import os
+import re
+import shlex
+import struct
+import subprocess
+import sys
+import tempfile
+
+from PIL import Image
+
+DPI = 360
+
+# ---------------------------------------------------------------------------
+# Printer model: PT-P950NW (PT-P900 series)
+# ---------------------------------------------------------------------------
+BYTES_PER_ROW = 70                  # 560-pin head
+HEAD_DOTS = BYTES_PER_ROW * 8
+INVALIDATE_BYTES = 200
+FEED_DOTS = 14                      # ESC i d margin, as P-touch Editor sends
+MAX_ROWS = 360 * 1000 // 25         # about 1 m
+TZE, HSE = 0x00, 0x00               # media type byte as Brother sends for TZe
+
+# ---------------------------------------------------------------------------
+# Tapes.  printable = printable height in dots at 360 dpi, from Brother's
+# own PT-P950NW driver tables (paperinfptp950).  The printable area is
+# centred on the 560-pin head.  width_code is the media width byte.
+# ---------------------------------------------------------------------------
+def _tape(name, width_mm, width_code, printable, kind=TZE):
+    return dict(name=name, width_mm=width_mm, width_code=width_code,
+                printable=printable, kind=kind)
+
+
+TAPES = {
+    "TZe3_5": _tape("TZe 3.5mm", 3.5, 4, 48),
+    "TZe6":   _tape("TZe 6mm", 6, 6, 64),
+    "TZe9":   _tape("TZe 9mm", 9, 9, 106),
+    "TZe12":  _tape("TZe 12mm", 12, 12, 150),
+    "TZe18":  _tape("TZe 18mm", 18, 18, 234),
+    "TZe24":  _tape("TZe 24mm", 24, 24, 320),
+    "TZe36":  _tape("TZe 36mm", 36, 36, 454),
+    "HSe6":   _tape("HSe 5.8mm heat-shrink tube", 5.8, 6, 56, HSE),
+    "HSe9":   _tape("HSe 8.8mm heat-shrink tube", 8.8, 9, 96, HSE),
+    "HSe12":  _tape("HSe 11.7mm heat-shrink tube", 11.7, 12, 132, HSE),
+    "HSe18":  _tape("HSe 17.7mm heat-shrink tube", 17.7, 18, 212, HSE),
+    "HSe24":  _tape("HSe 23.6mm heat-shrink tube", 23.6, 24, 256, HSE),
+}
+
+TAPE_ALIASES = {"TZE3.5": "TZe3_5", "TZE4": "TZe3_5"}
+
+# Width digit in TZe part numbers (TZe-x?y): 0=3.5 1=6 2=9 3=12 4=18 5=24 6=36 mm
+TZE_WIDTH_DIGIT = {"0": "TZe3_5", "1": "TZe6", "2": "TZe9", "3": "TZe12",
+                   "4": "TZe18", "5": "TZe24", "6": "TZe36"}
+
+# How far (dots) the page width may differ from the tape: 1.5 mm.
+TOLERANCE = 21
+
+
+class FilterError(Exception):
+    pass
+
+
+def log(level, msg):
+    sys.stderr.write("%s: brother-p950nw: %s\n" % (level, msg))
+    sys.stderr.flush()
+
+
+def tape_dots(tape):
+    return int(round(tape["width_mm"] * DPI / 25.4))
+
+
+# ---------------------------------------------------------------------------
+# Raster command encoding
+# ---------------------------------------------------------------------------
+def job_header():
+    """Sequence sent once at the start of a job (as Brother's driver does)."""
+    return (b"\x00" * INVALIDATE_BYTES          # invalidate
+            + b"\x1B\x40"                       # ESC @     : initialise
+            + b"\x1B\x69\x61\x01")              # ESC i a 1 : raster mode
+
+
+def packbits(row):
+    """TIFF PackBits, as used by the 'M 02' compression mode."""
+    out, i, n = bytearray(), 0, len(row)
+    while i < n:
+        j = i + 1                                   # length of the run at i
+        while j < n and j - i < 128 and row[j] == row[i]:
+            j += 1
+        if j - i >= 2:
+            out += bytes([257 - (j - i), row[i]])
+            i = j
+            continue
+        j = i + 1                                   # literal block up to a run of 2+
+        while j < n and j - i < 128 and not (j + 1 < n and row[j] == row[j + 1]):
+            j += 1
+        out += bytes([j - i - 1]) + row[i:j]
+        i = j
+    return bytes(out)
+
+
+def page_commands(tape, rows, page_index, last, bitmap, cut=True, half_cut=True):
+    """
+    Encode one label.  `bitmap` is a PIL mode-"1" image HEAD_DOTS wide in
+    which set bits are dots to print, already mirrored for the head.
+    """
+    if bitmap.size[0] != HEAD_DOTS:
+        raise FilterError("internal: bitmap width %d != %d" % (bitmap.size[0], HEAD_DOTS))
+    if not 1 <= rows <= MAX_ROWS:
+        raise FilterError("label length %d dots outside 1..%d" % (rows, MAX_ROWS))
+
+    out = bytearray()
+    if page_index > 0:
+        out += b"\x1B\x69\x61\x01"           # ESC i a 1 again, as Brother does per label
+    # ESC i z : print information.  0xCE = kind, width, length valid,
+    # quality priority, recover -- as P-touch Editor sends.
+    out += b"\x1B\x69\x7A" + bytes([0xCE, tape["kind"], tape["width_code"], 0])
+    out += struct.pack("<L", rows)
+    out += bytes([0 if page_index == 0 else 1, 0])
+    out += b"\x1B\x69\x4D" + bytes([0x40 if cut else 0x00])        # ESC i M : auto cut
+    out += b"\x1B\x69\x41\x01"                                      # ESC i A : cut every 1
+    adv = 0x08 | (0x04 if half_cut else 0)                          # no chain, half cut
+    out += b"\x1B\x69\x4B" + bytes([adv])                           # ESC i K
+    out += b"\x1B\x69\x64" + struct.pack("<H", FEED_DOTS)           # ESC i d : margin
+    out += b"\x4D\x02"                                              # M 2 : PackBits
+
+    raw = bitmap.tobytes()
+    blank = bytes(BYTES_PER_ROW)
+    for r in range(rows):
+        row = raw[r * BYTES_PER_ROW:(r + 1) * BYTES_PER_ROW]
+        if row == blank:
+            out += b"\x5A"                                          # Z : blank row
+        else:
+            packed = packbits(row)
+            out += b"\x47" + struct.pack("<H", len(packed)) + packed  # G n1 n2 data
+
+    out += b"\x1A" if last else b"\x0C"                             # SUB last / FF next
+    return bytes(out)
+
+
+# ---------------------------------------------------------------------------
+# Geometry: rendered page -> printable bitmap for the head
+# ---------------------------------------------------------------------------
+def fit_axis(im, axis, size):
+    """Centre-crop or white-pad `im` along one axis to `size` pixels."""
+    w, h = im.size
+    cur = (w, h)[axis]
+    if cur == size:
+        return im
+    new_size = (size, h) if axis == 0 else (w, size)
+    canvas = Image.new("L", new_size, 255)
+    off = (size - cur) // 2
+    canvas.paste(im, (off, 0) if axis == 0 else (0, off))
+    return canvas
+
+
+def page_to_bitmap(page, tape, dither=False, threshold=128, fit=False, extra_margin=0):
+    """
+    `page` is an 8-bit greyscale render of one PDF page at 360 dpi, as wide
+    as the tape (or as long as the tape is wide, for a landscape design).
+    Returns (bitmap for the head, rows).
+
+    fit           - trim the label to its content (like P-touch Editor's
+                    auto length).  The printer's feed margin is still added.
+    extra_margin  - extra blank dots kept beyond the content at each end.
+    """
+    page = page.convert("L")
+    tw, pw = tape_dots(tape), tape["printable"]
+    w, h = page.size
+
+    # Landscape design (text along the tape): rotate clockwise like
+    # P-touch Editor, so the start of the text comes out first.
+    if abs(w - tw) > TOLERANCE and abs(h - tw) <= TOLERANCE:
+        page = page.transpose(Image.ROTATE_270)
+    w, h = page.size
+    if abs(w - tw) > TOLERANCE:
+        raise FilterError(
+            "page is %.1f mm wide but the loaded tape is %s; check the Tape "
+            "option or the gLabels template" % (w * 25.4 / DPI, tape["name"]))
+
+    # Centre the tape, keep only the printable band.  The printer adds
+    # FEED_DOTS before and after, so drop that much from each end to keep
+    # the label the length of the page.
+    page = fit_axis(page, 0, tw)
+    hm = (tw - pw) // 2
+    page = page.crop((hm, min(FEED_DOTS, page.size[1] // 2), hm + pw,
+                      max(page.size[1] - FEED_DOTS, page.size[1] // 2 + 1)))
+
+    if fit:
+        ink = page.point(lambda v: 255 if v < threshold else 0).getbbox()
+        if ink:
+            top = max(0, ink[1] - extra_margin)
+            bottom = min(page.size[1], ink[3] + extra_margin)
+            page = page.crop((0, top, pw, bottom))
+
+    rows = page.size[1]
+    if rows > MAX_ROWS:
+        raise FilterError("label is longer than %d mm" % (MAX_ROWS * 25.4 / DPI))
+
+    # Printable band centred on the 560-pin head.
+    head = Image.new("L", (HEAD_DOTS, rows), 255)
+    head.paste(page, ((HEAD_DOTS - pw) // 2, 0))
+
+    if dither:
+        bw = head.convert("1", dither=Image.FLOYDSTEINBERG)    # 0 = black
+        bits = bw.convert("L").point(lambda v: 255 - v)
+    else:
+        bits = head.point(lambda v: 255 if v < threshold else 0, mode="1")
+    bits = bits.convert("1").transpose(Image.FLIP_LEFT_RIGHT)
+    return bits, rows
+
+
+def encode_bitmaps(tape, bitmaps, cut=True, half_cut=True):
+    """bitmaps: list of (bitmap, rows).  Returns the whole job."""
+    out = bytearray(job_header())
+    n = len(bitmaps)
+    for i, (bm, rows) in enumerate(bitmaps):
+        out += page_commands(tape, rows, i, i == n - 1, bm, cut=cut, half_cut=half_cut)
+    return bytes(out)
+
+
+# ---------------------------------------------------------------------------
+# PDF rendering
+# ---------------------------------------------------------------------------
+def render_pdf(pdf_path, workdir):
+    """Render every page at 360 dpi greyscale, no anti-aliasing."""
+    prefix = os.path.join(workdir, "page")
+    cmd = ["pdftoppm", "-r", str(DPI), "-gray",
+           "-aa", "no", "-aaVector", "no", pdf_path, prefix]
+    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if res.returncode != 0:
+        raise FilterError("pdftoppm failed: %s" % res.stderr.decode(errors="replace").strip())
+    pages = sorted(f for f in os.listdir(workdir) if f.startswith("page") and f.endswith(".pgm"))
+    if not pages:
+        raise FilterError("document has no pages")
+    return [os.path.join(workdir, p) for p in pages]
+
+
+# ---------------------------------------------------------------------------
+# Options
+# ---------------------------------------------------------------------------
+def ppd_defaults(ppd_path):
+    opts = {}
+    if not ppd_path:
+        return opts
+    try:
+        with open(ppd_path, encoding="latin-1") as f:
+            for line in f:
+                if line.startswith("*Default") and ":" in line:
+                    k, v = line[len("*Default"):].split(":", 1)
+                    opts[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return opts
+
+
+def parse_options(s):
+    opts = {}
+    try:
+        words = shlex.split(s or "")
+    except ValueError:
+        words = (s or "").split()
+    for w in words:
+        if "=" in w:
+            k, v = w.split("=", 1)
+            opts[k] = v
+        elif w.startswith("no") and len(w) > 2:
+            opts[w[2:]] = "False"
+        else:
+            opts[w] = "True"
+    return opts
+
+
+def truthy(v):
+    return str(v).lower() in ("true", "yes", "on", "1")
+
+
+def resolve_tape(name):
+    key = name.strip()
+    up = key.upper().replace("-", "")
+    if up in TAPE_ALIASES:
+        return TAPES[TAPE_ALIASES[up]]
+    for k, t in TAPES.items():
+        if k.upper() == up.replace(".", "_"):
+            return t
+    # A TZe part number, e.g. TZe-231, TZe-FX231, TZe-S251, TZe-N201: the
+    # middle digit of the three-digit code is the tape width.
+    m = re.fullmatch(r"TZE[A-Z]*\d(\d)\d", up)
+    if m and m.group(1) in TZE_WIDTH_DIGIT:
+        return TAPES[TZE_WIDTH_DIGIT[m.group(1)]]
+    raise FilterError("unknown Tape '%s'" % name)
+
+
+# ---------------------------------------------------------------------------
+def main(argv):
+    if len(argv) not in (6, 7):
+        sys.stderr.write("usage: %s job user title copies options [file]\n" % argv[0])
+        return 1
+
+    opts = ppd_defaults(os.environ.get("PPD"))
+    opts.update(parse_options(argv[5]))
+
+    try:
+        tape = resolve_tape(opts.get("Tape", "TZe12"))
+    except FilterError as e:
+        log("ERROR", str(e))
+        return 1
+    cut = truthy(opts.get("BrCut", "True"))
+    half_cut = truthy(opts.get("BrHalfCut", "True"))
+    dither = truthy(opts.get("BrDither", "False"))
+    fit = opts.get("BrLength", "Fit") == "Fit"
+    try:
+        extra = int(round(float(opts.get("BrEndMargin", "0").rstrip("m")) * DPI / 25.4))
+    except ValueError:
+        extra = 0
+
+    # pdftopdf has already produced the copies when it ran first.
+    try:
+        copies = max(1, int(argv[4]))
+    except ValueError:
+        copies = 1
+    if os.environ.get("CONTENT_TYPE", "application/pdf") == "application/vnd.cups-pdf":
+        copies = 1
+
+    tmp = os.environ.get("TMPDIR") or None
+    with tempfile.TemporaryDirectory(prefix="brp950nw-", dir=tmp) as work:
+        if len(argv) == 7:
+            pdf = argv[6]
+        else:
+            pdf = os.path.join(work, "in.pdf")
+            with open(pdf, "wb") as f:
+                while True:
+                    chunk = sys.stdin.buffer.read(1 << 16)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+
+        try:
+            bitmaps = []
+            for p in render_pdf(pdf, work):
+                with Image.open(p) as im:
+                    bitmaps.append(page_to_bitmap(im, tape, dither=dither, fit=fit, extra_margin=extra))
+                os.unlink(p)
+        except FilterError as e:
+            log("ERROR", str(e))
+            return 1
+
+        log("INFO", "%d label(s) x %d cop(ies) on %s" % (len(bitmaps), copies, tape["name"]))
+        data = encode_bitmaps(tape, bitmaps * copies, cut=cut, half_cut=half_cut)
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,12 @@
+Package: brother-p950nw-cups
+Version: @VERSION@
+Architecture: all
+Maintainer: Local build <root@localhost>
+Section: text
+Priority: optional
+Depends: cups, cups-filters, python3, python3-pil, poppler-utils
+Description: Open source CUPS driver for the Brother PT-P950NW label printer
+ A native (no 32-bit libraries) CUPS filter and PPD for the Brother
+ PT-P950NW.  Converts PDF, e.g. from glabels-3-batch, into the P-touch
+ raster command language.  Supports TZe tape (3.5-36mm) and HSe
+ heat-shrink tube, with auto-length labels trimmed to their content.
